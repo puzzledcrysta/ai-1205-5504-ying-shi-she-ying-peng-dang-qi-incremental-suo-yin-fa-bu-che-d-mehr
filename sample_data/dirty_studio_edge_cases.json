@@ -1,0 +1,18 @@
+{
+  "dirty_events": [
+    {
+      "case_name": "double_booking_overlap",
+      "bay_code": "STAGE-A1",
+      "existing_interval": ["2026-12-10T08:00:00Z", "2026-12-10T16:00:00Z"],
+      "adjacent_interval": ["2026-12-10T16:00:00Z", "2026-12-10T22:00:00Z"],
+      "overlapping_interval": ["2026-12-10T15:00:00Z", "2026-12-10T18:00:00Z"]
+    },
+    {
+      "case_name": "zero_hit_query",
+      "keywords": "水下深潜恒温造浪池",
+      "min_height_m": 30.0,
+      "min_power_kva": 5000,
+      "require_cyc_wall": true
+    }
+  ]
+}

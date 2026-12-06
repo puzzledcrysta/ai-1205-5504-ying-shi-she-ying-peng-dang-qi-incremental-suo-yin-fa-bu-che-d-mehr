@@ -1,0 +1,20 @@
+[
+  {
+    "query_id": "SHOOT-Q1",
+    "keywords": "大型 虚拟拍摄棚 天幕墙 威亚",
+    "min_height_m": 14.0,
+    "min_power_kva": 800,
+    "max_nc_rating": 22,
+    "require_cyc_wall": true,
+    "relevant_slot_ids": ["SLOT-STAGE-A-01", "SLOT-STAGE-A-02"]
+  },
+  {
+    "query_id": "SHOOT-Q2",
+    "keywords": "同期声棚 静音",
+    "min_height_m": 10.0,
+    "min_power_kva": 400,
+    "max_nc_rating": 20,
+    "require_cyc_wall": false,
+    "relevant_slot_ids": ["SLOT-STAGE-B-03"]
+  }
+]

@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "studio-bay-index"
+version = "0.1.0"
+description = "Film studio soundstage schedule incremental indexing and hold-timeout rollback engine"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+studio-bay-index = "studio_bay_index.cli:cli_main"
