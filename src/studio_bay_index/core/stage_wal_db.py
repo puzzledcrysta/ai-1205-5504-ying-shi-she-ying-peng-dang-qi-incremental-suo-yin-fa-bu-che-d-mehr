@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,7 @@ def load_studio_defaults(override: str | Path | None = None) -> dict[str, Any]:
         "compaction_tombstone_ratio": 0.35,
         "default_as_of_utc": "2026-12-05T12:00:00Z",
         "min_clear_height_m": 8.0,
+        "page_cursor_ttl_seconds": 900,
     }
 
 
@@ -116,7 +118,40 @@ class StageWalEngine:
                     report_json TEXT NOT NULL,
                     checked_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS page_cursor_secrets (
+                    secret_key TEXT PRIMARY KEY,
+                    secret_value TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                );
                 """
             )
+        finally:
+            conn.close()
+
+    def get_or_create_cursor_secret(self, secret_key: str = "page_cursor_hmac_v1") -> str:
+        """Return the per-database HMAC secret, creating it once so cursors survive restarts."""
+        conn = self.connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT secret_value FROM page_cursor_secrets WHERE secret_key = ?",
+                (secret_key,),
+            ).fetchone()
+            if row is not None:
+                conn.execute("COMMIT")
+                return str(row["secret_value"])
+            secret = hashlib.sha256(os.urandom(64)).hexdigest()
+            conn.execute(
+                "INSERT INTO page_cursor_secrets (secret_key, secret_value, created_utc) VALUES (?, ?, ?)",
+                (secret_key, secret, datetime.now(timezone.utc).isoformat()),
+            )
+            conn.execute("COMMIT")
+            return secret
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
         finally:
             conn.close()

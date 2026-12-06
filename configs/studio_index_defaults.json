@@ -4,5 +4,6 @@
   "softmax_temperature": 1.10,
   "compaction_tombstone_ratio": 0.35,
   "default_as_of_utc": "2026-12-05T12:00:00Z",
-  "min_clear_height_m": 8.0
+  "min_clear_height_m": 8.0,
+  "page_cursor_ttl_seconds": 900
 }

@@ -104,6 +104,19 @@ class EpochPointerStore:
             conn.close()
         return self.ensure_bootstrapped()
 
+    def pointer_at_generation(self, gen_id: int) -> StageGenerationPointer:
+        """Load an immutable historical generation snapshot retained for page-cursor replay."""
+        conn = self.wal.connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM stage_generations WHERE gen_id = ?", (int(gen_id),)
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            raise GenerationMissingError(f"Generation {gen_id} not found")
+        return _row_to_pointer(row)
+
     def publish_generation(
         self,
         expected_gen: int,

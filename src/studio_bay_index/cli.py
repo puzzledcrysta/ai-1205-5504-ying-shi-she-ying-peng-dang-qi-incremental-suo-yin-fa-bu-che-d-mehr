@@ -139,6 +139,23 @@ def _search_bays_cmd(keywords: str, min_height: float, min_power: int) -> dict[s
         return engine.search_bays(q)
 
 
+def _paged_search_cmd(crew_id: str, keywords: str, page_size: int, max_pages: int) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = StudioBayIndexEngine(Path(tmp) / "paged.db")
+        q = ShootSlotQuery(query_id="CLI-PAGED", keywords=keywords)
+        pages: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(max(1, max_pages)):
+            page = engine.search_bays_page(
+                crew_id=crew_id, query=q, page_size=page_size, cursor=cursor
+            )
+            pages.append(page.as_dict())
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        return {"mode": "paged-search", "crew_id": crew_id, "pages": pages}
+
+
 def _rollback_holds_cmd(db_path: str, expected_gen: int, now_utc: str) -> dict[str, Any]:
     engine = StudioBayIndexEngine(db_path)
     voucher = engine.hold_ctrl.revoke_expired_holds(expected_gen=expected_gen, now_utc=now_utc)
@@ -160,6 +177,12 @@ def cli_main(argv: list[str] | None = None) -> int:
     p_srch.add_argument("--min-height", type=float, default=10.0)
     p_srch.add_argument("--min-power", type=int, default=400)
 
+    p_page = sub.add_parser("paged-search", help="Browse candidate slots page by page with a signed cursor")
+    p_page.add_argument("--crew-id", required=True)
+    p_page.add_argument("--keywords", default="")
+    p_page.add_argument("--page-size", type=int, default=2)
+    p_page.add_argument("--max-pages", type=int, default=10)
+
     p_rb = sub.add_parser("rollback-holds", help="Revoke timed-out rigging holds and switch generation")
     p_rb.add_argument("--db-path", required=True)
     p_rb.add_argument("--expected-gen", type=int, required=True)
@@ -172,6 +195,8 @@ def cli_main(argv: list[str] | None = None) -> int:
         out = _degraded_flow(args.db_path)
     elif args.action == "search-bays":
         out = _search_bays_cmd(args.keywords, args.min_height, args.min_power)
+    elif args.action == "paged-search":
+        out = _paged_search_cmd(args.crew_id, args.keywords, args.page_size, args.max_pages)
     elif args.action == "rollback-holds":
         out = _rollback_holds_cmd(args.db_path, args.expected_gen, args.now_utc)
     else:

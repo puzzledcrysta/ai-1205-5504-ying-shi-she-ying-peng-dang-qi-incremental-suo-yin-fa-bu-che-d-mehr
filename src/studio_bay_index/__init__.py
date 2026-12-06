@@ -11,6 +11,7 @@ from .core import StageWalEngine, load_studio_defaults
 from .hold_rollback_ctrl import HoldRollbackCtrlService
 from .rigging_seg_builder import RiggingSegBuilderService
 from .shoot_slot_retriever import ShootSlotQuery, ShootSlotRetrieverService
+from .slot_page_cursor import ReconcileCursorPage, SlotCursorPage, SlotPageCursorService
 from .stage_epoch_pointer import StageEpochPointerService
 
 
@@ -67,6 +68,13 @@ class StudioBayIndexEngine:
             retriever=self.retriever,
             snapshot_path=str(snap / "reconcile_report.json"),
         )
+        self.page_cursor = SlotPageCursorService(
+            wal_engine=self.wal,
+            pointer_service=self.pointer,
+            retriever=self.retriever,
+            ingestor=self.ingestor,
+            ttl_seconds=int(self.cfg.get("page_cursor_ttl_seconds", 900)),
+        )
 
     def search_bays(
         self,
@@ -80,6 +88,42 @@ class StudioBayIndexEngine:
             "retrieval": retrieval.as_dict(),
             "reconcile": report.as_dict(),
         }
+
+    def search_bays_page(
+        self,
+        *,
+        crew_id: str,
+        query: ShootSlotQuery,
+        page_size: int,
+        cursor: str | None = None,
+        now_utc: str | None = None,
+        as_of_utc: str | None = None,
+    ) -> SlotCursorPage:
+        return self.page_cursor.open_search_page(
+            crew_id=crew_id,
+            query=query,
+            page_size=page_size,
+            cursor=cursor,
+            now_utc=now_utc,
+            as_of_utc=as_of_utc,
+        )
+
+    def reconcile_page(
+        self,
+        *,
+        crew_id: str,
+        page_size: int,
+        cursor: str | None = None,
+        now_utc: str | None = None,
+        as_of_utc: str | None = None,
+    ) -> ReconcileCursorPage:
+        return self.page_cursor.open_reconcile_page(
+            crew_id=crew_id,
+            page_size=page_size,
+            cursor=cursor,
+            now_utc=now_utc,
+            as_of_utc=as_of_utc,
+        )
 
 
 __all__ = ["StudioBayIndexEngine", "load_sample_schedule_events"]

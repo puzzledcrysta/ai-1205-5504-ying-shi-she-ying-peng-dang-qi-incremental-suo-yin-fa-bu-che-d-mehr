@@ -24,6 +24,9 @@ class StageEpochPointerService:
     def active_pointer(self) -> StageGenerationPointer:
         return self._store.active_pointer()
 
+    def pointer_at_generation(self, gen_id: int) -> StageGenerationPointer:
+        return self._store.pointer_at_generation(gen_id)
+
     def publish_generation(
         self,
         expected_gen: int,

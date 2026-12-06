@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from . import StudioBayIndexEngine
 from .core import GenerationMissingError, IntervalCollisionError, PointerCasConflict
 from .shoot_slot_retriever import ShootSlotQuery
+from .slot_page_cursor import PaginationError
 
 
 class StudioHttpDispatcher:
@@ -26,7 +27,9 @@ class StudioHttpDispatcher:
         ("POST", "/api/v1/studio/holds/revoke-expired", "post_revoke_expired_holds"),
         ("POST", "/api/v1/studio/generation/rollback", "post_rollback_generation"),
         ("POST", "/api/v1/studio/bays/search", "post_search_bays"),
+        ("POST", "/api/v1/studio/bays/search/pages", "post_search_bays_page"),
         ("GET", "/api/v1/studio/reconcile", "get_reconcile"),
+        ("POST", "/api/v1/studio/reconcile/pages", "post_reconcile_page"),
     )
 
     def __init__(self, engine: StudioBayIndexEngine) -> None:
@@ -55,6 +58,11 @@ class StudioHttpDispatcher:
             }
         except GenerationMissingError as missing:
             return HTTPStatus.NOT_FOUND, {"error": "GENERATION_NOT_FOUND", "detail": str(missing)}
+        except PaginationError as page_error:
+            return page_error.http_status, {
+                "error": page_error.error_code,
+                "detail": str(page_error),
+            }
         except (IntervalCollisionError, KeyError, TypeError, ValueError) as bad:
             return HTTPStatus.BAD_REQUEST, {"error": "INVALID_PAYLOAD", "detail": str(bad)}
 
@@ -110,6 +118,36 @@ class StudioHttpDispatcher:
         )
         as_of = body.get("as_of_utc")
         return self.engine.search_bays(q, as_of_utc=str(as_of) if as_of else None)
+
+    def post_search_bays_page(self, body: dict[str, Any], query: dict[str, list[str]]) -> dict[str, Any]:
+        q = ShootSlotQuery(
+            query_id=str(body.get("query_id", "API-PAGE-Q")),
+            keywords=str(body.get("keywords", "")),
+            min_height_m=float(body.get("min_height_m", 8.0)),
+            min_power_kva=int(body.get("min_power_kva", 200)),
+            max_nc_rating=int(body.get("max_nc_rating", 30)),
+            require_cyc_wall=bool(body.get("require_cyc_wall", False)),
+            relevant_slot_ids=tuple(body.get("relevant_slot_ids", [])),
+        )
+        page = self.engine.search_bays_page(
+            crew_id=body.get("crew_id"),
+            query=q,
+            page_size=int(body.get("page_size", 20)),
+            cursor=body.get("cursor"),
+            now_utc=body.get("now_utc"),
+            as_of_utc=body.get("as_of_utc"),
+        )
+        return page.as_dict()
+
+    def post_reconcile_page(self, body: dict[str, Any], query: dict[str, list[str]]) -> dict[str, Any]:
+        page = self.engine.reconcile_page(
+            crew_id=body.get("crew_id"),
+            page_size=int(body.get("page_size", 20)),
+            cursor=body.get("cursor"),
+            now_utc=body.get("now_utc"),
+            as_of_utc=body.get("as_of_utc"),
+        )
+        return page.as_dict()
 
     def get_reconcile(self, body: dict[str, Any], query: dict[str, list[str]]) -> dict[str, Any]:
         as_of = query.get("as_of_utc", ["2026-12-05T12:00:00Z"])[0]

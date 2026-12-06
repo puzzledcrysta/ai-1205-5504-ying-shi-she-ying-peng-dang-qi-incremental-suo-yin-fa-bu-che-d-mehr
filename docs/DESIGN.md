@@ -21,6 +21,7 @@
 | `shoot_slot_retriever` | BM25+吊装适配检索、稳定 `softmax`、零命中 MRR/NDCG 保护与批大小不变性 | 模块门面 `service.py` | `src/studio_bay_index/shoot_slot_retriever/contracts.py` `src/studio_bay_index/shoot_slot_retriever/slot_bm25_ranker.py` `src/studio_bay_index/shoot_slot_retriever/service.py` | `tests/test_shoot_slot_retriever.py` |
 | `hold_rollback_ctrl` | 半开置景超时窗检测、撤档标记墓碑、世代回滚与凭证持久化 | 模块门面 `service.py` | `src/studio_bay_index/hold_rollback_ctrl/contracts.py` `src/studio_bay_index/hold_rollback_ctrl/rollback_manager.py` `src/studio_bay_index/hold_rollback_ctrl/service.py` | `tests/test_hold_rollback_ctrl.py` |
 | `bay_index_reconciler` | 活跃索引视图与 WAL 档期账本一致性核验及原子 JSON 快照导出 | 模块门面 `service.py` | `src/studio_bay_index/bay_index_reconciler/contracts.py` `src/studio_bay_index/bay_index_reconciler/reconcile_ledger.py` `src/studio_bay_index/bay_index_reconciler/service.py` | `tests/test_bay_index_reconciler.py` |
+| `slot_page_cursor` | 候选棚期键集分页、锚点世代快照重放、HMAC 翻页凭据签发校验与撤档/新发档期变化裁定 | 模块门面 `service.py` | `src/studio_bay_index/slot_page_cursor/contracts.py` `src/studio_bay_index/slot_page_cursor/page_cursor_codec.py` `src/studio_bay_index/slot_page_cursor/service.py` | `tests/test_slot_page_cursor.py` |
 
 ## 3. 边界条件与可靠性设计
 
@@ -36,12 +37,16 @@
 | 空集与零正样本安全评测 (`shoot_slot_retriever`) | 严苛层高/电力过滤后候选棚期为空或无正例标注；常见误区：计算 MRR 或 `DCG / IDCG` 时分母为零抛出 `ZeroDivisionError` | 显式返回 `EMPTY_STAGE_POOL` / `ZERO_RELEVANT_SLOTS` 且标记 `zero_div_guarded=True` | `src/studio_bay_index/shoot_slot_retriever/slot_bm25_ranker.py:38` | `tests/test_shoot_slot_retriever.py::TestShootSlotRetriever::test_zero_hit_empty_pool_and_zero_relevant_mrr_guard` |
 | 单条与拼批推理结果一致性 (`shoot_slot_retriever`) | `batch=1` 单条检索与 `batch=N` 批量检索排序概率不一致；常见误区：批内共享统计归一化或跨请求修改段评分状态 | 每条查询独立构建局部 TF 映射并单独计算 Softmax，严格保证批大小不变性 | `src/studio_bay_index/shoot_slot_retriever/service.py:76` | `tests/test_shoot_slot_retriever.py::TestShootSlotRetriever::test_batch_1_vs_batch_n_retrieval_invariance` |
 | 版本与参数变更缓存自动失效 (`shoot_slot_retriever`) | 索引世代发布或撤档回滚后下游段、检索与对账仍读旧视图；常见误区：缓存键未绑定 `(active_gen, config_hash)` 或缺少切换通知 | 世代切换广播清理三模块缓存，且每次检索核对 `(active_gen, config_hash)` | `src/studio_bay_index/shoot_slot_retriever/service.py:45` | `tests/test_shoot_slot_retriever.py::TestShootSlotRetriever::test_generation_switch_invalidates_retriever_cache` |
+| 翻页途中并发发布/撤档的视图裁定 (`slot_page_cursor`) | 立即换最新版会让前后页对不上，全程沿用原版又会留下已撤棚期；常见误区：用 offset 实时切页，并发写入把同一页拆成两版或让棚期无声消失 | 首页钉住锚点世代并在不可变快照上以键集游标 `(-probability, slot_id)` / `(start_utc, slot_id)` 切页；活跃世代仅逐槽裁定存活：撤档槽原位标 `WITHDRAWN` 不删除，新槽只进变化回执不插入序列（依据见 `docs/PAGINATION.md`） | `src/studio_bay_index/slot_page_cursor/service.py` | `tests/test_slot_page_cursor.py::TestSlotPageCursorSearch::test_concurrent_publish_cannot_split_a_page_and_anchor_order_stays_frozen` |
+| 翻页凭据越权与过期复用 (`slot_page_cursor`) | 凭据被拿到别的剧组/筛选条件下复用，或过期后仍能翻页；常见误区：自增页码或可伪造 offset，服务端无法识别跨查询复用 | 不透明 HMAC-SHA256 信封绑定 `crew_id`+`scope`+`filter_hash`+`page_size`+`anchor_gen`+TTL，密钥按库独立持久化；任何绑定不符、篡改、过期均返回明确错误码（403/410/400） | `src/studio_bay_index/slot_page_cursor/page_cursor_codec.py` | `tests/test_slot_page_cursor.py::TestSlotPageCursorSearch::test_cursor_rejects_cross_crew_cross_filter_cross_scope_and_tampering` |
+| 同页重复请求幂等 (`slot_page_cursor`) | 重复请求同一页时因实时数据变动返回不同切片；常见误区：把页码当幂等键而底层数据已漂移 | 同凭据在冻结锚点快照上回放得到确定性切片，有界指纹缓存对重复请求置 `replayed=true` 并回传 `page_fingerprint` | `src/studio_bay_index/slot_page_cursor/service.py` | `tests/test_slot_page_cursor.py::TestSlotPageCursorSearch::test_repeated_request_for_same_page_returns_identical_result` |
 
 ## 4. 核心不变式与一致性约束
 
 - **版本与缓存一致性**：每次策略、词典、特征契约或权限配置发生发布或回滚，均生成确定性配置指纹并同步失效关联子系统缓存。
 - **并发写原子性**：所有状态切换均在 SQLite WAL 事务内执行版本校验与原子落盘，过期提交直接拒绝并保留错误码。
 - **数值与边界稳定性**：概率归一化、方差归约与空集指标计算均经过极端值保护，确保无 `NaN` / `Inf` 或除零异常。
+- **翻页一致性**：分页以首页锚点世代为唯一排序与切页基线，并发发布不拆页、不重复；途中撤档原位显式标记不无声消失，新档期经变化回执告知且不插入本次翻看序列；翻页凭据仅对同剧组、同筛选、同 scope、同页大小且未过期的请求有效，违规一律显式拒绝（完整裁定依据见 `docs/PAGINATION.md`）。
 
 ## 5. 运行边界与非目标范围
 
